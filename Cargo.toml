@@ -1,0 +1,26 @@
+[package]
+name = "pickeep"
+version = "0.1.0"
+authors = ["Wei-ying Chen <weiying.alex.chen@gmail.com>"]
+edition = "2021"
+resolver = "2"
+rust-version = "1.82"
+
+[[bin]]
+name = "pickeep"
+harness = false # do not use the built-in cargo test harness -> resolve rust-analyzer errors
+
+[profile.release]
+opt-level = "s"
+
+[profile.dev]
+debug = true    # Symbols are nice, and they don't increase the size on Flash
+opt-level = "z"
+
+[dependencies]
+embedded-graphics = "0.8.2"
+esp-idf-hal = "0.46.2"
+ssd1306 = "0.10.0"
+
+[build-dependencies]
+embuild = "0.33"
