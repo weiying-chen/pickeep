@@ -1,3 +1,4 @@
+mod dimming;
 mod display;
 mod game;
 
@@ -15,7 +16,10 @@ use smart_leds::{SmartLedsWrite, RGB8};
 use std::time::{Duration, Instant};
 use ws2812_spi::Ws2812;
 
-const POLL_INTERVAL_MS: u32 = 10;
+const DISPLAY_LOOP_DELAY_MS: u32 = 1;
+const DIMMING_STEPS: u8 = 4;
+const DIMMING_ON_STEPS: u8 = 1;
+const DIMMING_STEP_DURATION: Duration = Duration::from_millis(2);
 const DEBOUNCE_DURATION: Duration = Duration::from_millis(30);
 const DOUBLE_PRESS_WINDOW: Duration = Duration::from_millis(350);
 const LONG_PRESS_DURATION: Duration = Duration::from_millis(800);
@@ -32,6 +36,7 @@ enum Action {
 fn main() {
     esp_idf_hal::sys::link_patches();
     EspLogger::initialize_default();
+    assert!(DIMMING_STEPS > 0 && DIMMING_ON_STEPS <= DIMMING_STEPS);
 
     let peripherals = Peripherals::take().unwrap();
 
@@ -52,7 +57,16 @@ fn main() {
 
     let boot = PinDriver::input(peripherals.pins.gpio9, Pull::Up).unwrap();
     let mut game = Game::new();
-    redraw(&mut leds, &game);
+    let mut score_frame = display::render(&game);
+    let off_frame = [RGB8::default(); LED_COUNT];
+    let mut dimming_phase = 0;
+    let mut display_is_on = dimming::phase_is_on(dimming_phase, DIMMING_STEPS, DIMMING_ON_STEPS);
+    if display_is_on {
+        leds.write(score_frame).unwrap();
+    } else {
+        leds.write(off_frame).unwrap();
+    }
+    let mut next_dimming_step = Instant::now() + DIMMING_STEP_DURATION;
     log_state(&game);
 
     let mut stable_pressed = false;
@@ -111,18 +125,37 @@ fn main() {
         }
 
         if let Some(action) = action {
-            handle_action(action, &mut game, &mut leds);
+            if handle_action(action, &mut game) {
+                score_frame = display::render(&game);
+                if display_is_on {
+                    leds.write(score_frame).unwrap();
+                }
+            }
         }
 
-        FreeRtos::delay_ms(POLL_INTERVAL_MS);
+        let refresh_now = Instant::now();
+        if refresh_now >= next_dimming_step {
+            while next_dimming_step <= refresh_now {
+                dimming_phase = (dimming_phase + 1) % DIMMING_STEPS;
+                next_dimming_step += DIMMING_STEP_DURATION;
+            }
+
+            let should_be_on = dimming::phase_is_on(dimming_phase, DIMMING_STEPS, DIMMING_ON_STEPS);
+            if should_be_on != display_is_on {
+                if should_be_on {
+                    leds.write(score_frame).unwrap();
+                } else {
+                    leds.write(off_frame).unwrap();
+                }
+                display_is_on = should_be_on;
+            }
+        }
+
+        FreeRtos::delay_ms(DISPLAY_LOOP_DELAY_MS);
     }
 }
 
-fn handle_action<W>(action: Action, game: &mut Game, leds: &mut W)
-where
-    W: SmartLedsWrite<Color = RGB8>,
-    W::Error: core::fmt::Debug,
-{
+fn handle_action(action: Action, game: &mut Game) -> bool {
     let changed = match action {
         Action::OurTeamWon => {
             log::info!("Our team won the rally");
@@ -144,20 +177,12 @@ where
     };
 
     if changed {
-        redraw(leds, game);
         log_state(game);
     } else {
         log::info!("Action had no effect");
     }
-}
 
-fn redraw<W>(leds: &mut W, game: &Game)
-where
-    W: SmartLedsWrite<Color = RGB8>,
-    W::Error: core::fmt::Debug,
-{
-    let pixels: [RGB8; LED_COUNT] = display::render(game);
-    leds.write(pixels).unwrap();
+    changed
 }
 
 fn log_state(game: &Game) {
