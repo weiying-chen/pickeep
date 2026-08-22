@@ -13,7 +13,7 @@ const LED_COUNT: usize = 60;
 const WIDTH: usize = 10;
 const HEIGHT: usize = 6;
 
-const GREEN: RGB8 = RGB8 { r: 0, g: 2, b: 0 };
+const GREEN: RGB8 = RGB8 { r: 1, g: 0, b: 0 };
 const OFF: RGB8 = RGB8 { r: 0, g: 0, b: 0 };
 
 // 3x5 digits.
