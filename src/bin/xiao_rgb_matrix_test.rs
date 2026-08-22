@@ -10,37 +10,32 @@ use smart_leds::{SmartLedsWrite, RGB8};
 use ws2812_spi::Ws2812;
 
 const LED_COUNT: usize = 60;
-const WIDTH: usize = 6;
+const WIDTH: usize = 10;
+const HEIGHT: usize = 6;
 
-const DIM_GREEN: RGB8 = RGB8 { r: 0, g: 2, b: 0 };
+const GREEN: RGB8 = RGB8 { r: 0, g: 2, b: 0 };
 const OFF: RGB8 = RGB8 { r: 0, g: 0, b: 0 };
 
-// 3x5 digit bitmaps.
-// # = LED on
-// . = LED off
-const DIGIT_1: [&str; 5] = [".#.", "##.", ".#.", ".#.", "###"];
-
-const DIGIT_0: [&str; 5] = ["###", "#.#", "#.#", "#.#", "###"];
+const DIGIT_5: [&str; 5] = ["###", "#..", "###", "..#", "###"];
 
 const DIGIT_6: [&str; 5] = ["###", "#..", "###", "#.#", "###"];
 
-fn draw_digit(pixels: &mut [RGB8; LED_COUNT], digit: &[&str; 5]) {
-    pixels.fill(OFF);
+// The PCB is physically wired as 10 groups of 6 LEDs, all in the same
+// direction. Rotate that native 6x10 layout into a logical 10x6 canvas.
+fn xy_to_index(x: usize, y: usize) -> usize {
+    x * HEIGHT + (HEIGHT - 1 - y)
+}
 
-    // Center the 3x5 digit in the 6x10 matrix.
-    let offset_x = 1;
-    let offset_y = 2;
-
+fn draw_digit(pixels: &mut [RGB8; LED_COUNT], digit: &[&str; 5], offset_x: usize, offset_y: usize) {
     for (y, row) in digit.iter().enumerate() {
         for (x, c) in row.chars().enumerate() {
             if c == '#' {
                 let px = offset_x + x;
                 let py = offset_y + y;
 
-                let index = py * WIDTH + px;
-
-                if index < LED_COUNT {
-                    pixels[index] = DIM_GREEN;
+                if px < WIDTH && py < HEIGHT {
+                    let index = xy_to_index(px, py);
+                    pixels[index] = GREEN;
                 }
             }
         }
@@ -51,11 +46,11 @@ fn main() {
     esp_idf_hal::sys::link_patches();
     EspLogger::initialize_default();
 
-    log::info!("Starting XIAO RGB matrix digit test");
+    log::info!("Starting XIAO RGB matrix score test");
 
     let peripherals = Peripherals::take().unwrap();
 
-    // XIAO 6x10 RGB Matrix data input is connected to D0 / GPIO2.
+    // XIAO RGB Matrix data: D0 / GPIO2.
     let miso: Option<AnyInputPin> = None;
 
     let spi_bus = SpiDriver::new_without_sclk(
@@ -75,22 +70,28 @@ fn main() {
     let mut leds = Ws2812::new(spi_device);
     let mut pixels = [OFF; LED_COUNT];
 
-    log::info!("Cycling digits: 1 -> 0 -> 6");
+    // Logical 10x6 display:
+    //
+    // ###.###...
+    // #...#.....
+    // ###.###...
+    // ..#.#.#...
+    // ###.###...
+    // ..........
+    //
+    // 5: columns 0-2
+    // gap: column 3
+    // 6: columns 4-6
+    // free: columns 7-9
+
+    draw_digit(&mut pixels, &DIGIT_5, 0, 0);
+    draw_digit(&mut pixels, &DIGIT_6, 4, 0);
+
+    leds.write(pixels).unwrap();
+
+    log::info!("Displaying 5-6");
 
     loop {
-        draw_digit(&mut pixels, &DIGIT_1);
-        leds.write(pixels).unwrap();
-        log::info!("Displaying 1");
-        FreeRtos::delay_ms(1000);
-
-        draw_digit(&mut pixels, &DIGIT_0);
-        leds.write(pixels).unwrap();
-        log::info!("Displaying 0");
-        FreeRtos::delay_ms(1000);
-
-        draw_digit(&mut pixels, &DIGIT_6);
-        leds.write(pixels).unwrap();
-        log::info!("Displaying 6");
         FreeRtos::delay_ms(1000);
     }
 }
