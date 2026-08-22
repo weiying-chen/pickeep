@@ -1,26 +1,76 @@
 use esp_idf_hal::{
     delay::FreeRtos,
-    gpio::{AnyInputPin, PinDriver, Pull},
+    gpio::AnyInputPin,
     peripherals::Peripherals,
     spi::{config::Config as SpiConfig, SpiBusDriver, SpiDriver, SpiDriverConfig},
     units::Hertz,
 };
 use smart_leds::{SmartLedsWrite, RGB8};
-use std::time::{Duration, Instant};
 use ws2812_spi::Ws2812;
 
 const LED_COUNT: usize = 60;
-const POLL_INTERVAL_MS: u32 = 10;
-const DEBOUNCE_TIME: Duration = Duration::from_millis(30);
+const WIDTH: usize = 6;
+
 const DIM_GREEN: RGB8 = RGB8 { r: 0, g: 2, b: 0 };
+const OFF: RGB8 = RGB8 { r: 0, g: 0, b: 0 };
+
+// 3x5 digit bitmaps
+const DIGIT_1: [&str; 5] = [
+    ".#.",
+    "##.",
+    ".#.",
+    ".#.",
+    "###",
+];
+
+const DIGIT_0: [&str; 5] = [
+    "###",
+    "#.#",
+    "#.#",
+    "#.#",
+    "###",
+];
+
+const DIGIT_6: [&str; 5] = [
+    "###",
+    "#..",
+    "###",
+    "#.#",
+    "###",
+];
+
+fn draw_digit(pixels: &mut [RGB8; LED_COUNT], digit: &[&str; 5]) {
+    pixels.fill(OFF);
+
+    // Center a 3x5 digit in the 6x10 matrix.
+    let offset_x = 1;
+    let offset_y = 2;
+
+    for (y, row) in digit.iter().enumerate() {
+        for (x, c) in row.chars().enumerate() {
+            if c == '#' {
+                let px = offset_x + x;
+                let py = offset_y + y;
+
+                // Initial assumption: row-major LED order.
+                let index = py * WIDTH + px;
+
+                if index < LED_COUNT {
+                    pixels[index] = DIM_GREEN;
+                }
+            }
+        }
+    }
+}
 
 fn main() {
     esp_idf_hal::sys::link_patches();
 
     let peripherals = Peripherals::take().unwrap();
 
-    // The XIAO 6x10 RGB Matrix receives WS2812 data on D0 / GPIO2.
+    // XIAO 6x10 RGB Matrix data: D0 / GPIO2
     let miso: Option<AnyInputPin> = None;
+
     let spi_bus = SpiDriver::new_without_sclk(
         peripherals.spi2,
         peripherals.pins.gpio2,
@@ -28,51 +78,34 @@ fn main() {
         &SpiDriverConfig::new(),
     )
     .unwrap();
+
     let spi_device = SpiBusDriver::new(
         spi_bus,
-        &SpiConfig::new().baudrate(Hertz(3_200_000)).write_only(true),
+        &SpiConfig::new()
+            .baudrate(Hertz(3_200_000))
+            .write_only(true),
     )
     .unwrap();
+
     let mut leds = Ws2812::new(spi_device);
+    let mut pixels = [OFF; LED_COUNT];
 
-    // BOOT is active LOW. The pull-up keeps it released when untouched.
-    let boot = PinDriver::input(peripherals.pins.gpio9, Pull::Up).unwrap();
-    let mut pixels = [RGB8::default(); LED_COUNT];
-    leds.write(pixels).unwrap();
-
-    let mut stable_pressed = false;
-    let mut candidate_pressed = boot.is_low();
-    let mut candidate_since = Instant::now();
-    let mut pressed_since: Option<Instant> = None;
-
-    println!("XIAO RGB matrix test ready");
-    println!("Hold BOOT to light pixel 0 dim green");
+    println!("3x5 digit test: 1 -> 0 -> 6");
 
     loop {
-        let pressed = boot.is_low();
+        draw_digit(&mut pixels, &DIGIT_1);
+        leds.write(pixels).unwrap();
+        println!("1");
+        FreeRtos::delay_ms(1000);
 
-        if pressed != candidate_pressed {
-            candidate_pressed = pressed;
-            candidate_since = Instant::now();
-        } else if candidate_pressed != stable_pressed && candidate_since.elapsed() >= DEBOUNCE_TIME
-        {
-            stable_pressed = candidate_pressed;
+        draw_digit(&mut pixels, &DIGIT_0);
+        leds.write(pixels).unwrap();
+        println!("0");
+        FreeRtos::delay_ms(1000);
 
-            if stable_pressed {
-                println!("BOOT pressed");
-                pressed_since = Some(Instant::now());
-                pixels[0] = DIM_GREEN;
-                leds.write(pixels).unwrap();
-            } else {
-                println!("BOOT released");
-                if let Some(started) = pressed_since.take() {
-                    println!("Held for: {} ms", started.elapsed().as_millis());
-                }
-                pixels[0] = RGB8::default();
-                leds.write(pixels).unwrap();
-            }
-        }
-
-        FreeRtos::delay_ms(POLL_INTERVAL_MS);
+        draw_digit(&mut pixels, &DIGIT_6);
+        leds.write(pixels).unwrap();
+        println!("6");
+        FreeRtos::delay_ms(1000);
     }
 }
