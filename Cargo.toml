@@ -20,7 +20,9 @@ opt-level = "z"
 [dependencies]
 embedded-graphics = "0.8.2"
 esp-idf-hal = "0.46.2"
+smart-leds = "0.4.0"
 ssd1306 = "0.10.0"
+ws2812-spi = "0.5.1"
 
 [build-dependencies]
 embuild = "0.33"
